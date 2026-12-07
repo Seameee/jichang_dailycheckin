@@ -162,11 +162,16 @@ def mask(email):
 
 
 def classify(msg):
-    """把面板返回的文案归成三态：success / duplicate / fail"""
+    """把面板返回的文案归成三态：success / duplicate / fail
+
+    面板的成功文案有两种：早期「签到成功」，现在「你获得了 42 MB流量」。
+    """
     m = msg or ''
-    if ('已经' in m and '签到' in m) or '重复' in m:
+    if ('已经' in m and '签到' in m) or '重复' in m or '已签到' in m:
         return 'duplicate'
-    if '成功' in m and '失败' not in m:
+    if any(k in m for k in ('失败', '错误', '无效', '异常', '未登录')):
+        return 'fail'
+    if any(k in m for k in ('成功', '获得', '领取', '签到完成')):
         return 'success'
     return 'fail'
 
