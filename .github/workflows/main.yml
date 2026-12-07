@@ -38,5 +38,11 @@ jobs:
           SCKEY: ${{ secrets.SCKEY }}
           EMAIL: ${{ vars.EMAIL }}
           PASSWD: ${{ vars.PASSWD }}
+          TOKEN: ${{ secrets.TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.TELEGRAM_THREAD_ID }}
+          TELEGRAM_SILENT: ${{ vars.TELEGRAM_SILENT }}
+          TELEGRAM_MASK_EMAIL: ${{ vars.TELEGRAM_MASK_EMAIL }}
         run: |
           python3 ./main.py
