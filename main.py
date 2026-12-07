@@ -192,12 +192,70 @@ def plain_report(results):
     return '\n'.join(lines)
 
 
-# ══════════════════════════ Telegram 富文本 ══════════════════════════
-TG_LIMIT = 3800          # Telegram 单条上限 4096，留出富文本标签余量
+# ══════════════════════════ Telegram 富文本（Bot API 10.3+） ══════════════════════════
+# sendRichMessage 支持标题 / 列表 / 表格 / 可折叠 details 块，比 sendMessage 的 HTML 子集强；
+# 若 Bot API 版本不支持，自动回退到 sendMessage + HTML + 纯文本。
+RICH_LIMIT = 30000        # Rich Message 上限 32768 字符，留余量
+RICH_ITEMS = 240          # 每条最多放多少条明细（块数上限 500）
+TG_LIMIT = 3800           # 回退路径单条上限（sendMessage 上限 4096）
 OPEN_TAG = '<blockquote expandable>'
 CLOSE_TAG = '</blockquote>'
+MD_ESCAPE = set('\\*_~`|#[]<>=')
 
 
+def md_escape(text):
+    """行内安全：转义 Markdown 控制字符，换行压成空格"""
+    return ''.join('\\' + c if c in MD_ESCAPE else (' ' if c in '\r\n' else c)
+                   for c in text)
+
+
+def rich_stat_line(counts):
+    fail = '==%d==' % counts['fail'] if counts['fail'] else '0'   # 有失败就高亮
+    return '**✅ 成功 %d** ｜ **🟡 重复 %d** ｜ **❌ 失败 %s**' % (
+        counts['success'], counts['duplicate'], fail)
+
+
+def rich_item(r):
+    return '- %s **%s**　%s' % (
+        ICON[r['status']],
+        md_escape(mask(r['email'])),
+        md_escape(r['detail'] or LABEL[r['status']]),
+    )
+
+
+def rich_head(results):
+    counts = summarize(results)
+    now = datetime.now(TZ).strftime('%Y-%m-%d %H:%M')
+    return '\n'.join([
+        '# 🛰 %s 每日签到' % md_escape(SITE_NAME),
+        '',
+        rich_stat_line(counts) + ' ｜ 📮 **%d** 个账号' % len(results),
+        '🕗 %s · UTC+8' % now,
+        '',
+        '<details open><summary>📋 签到明细</summary>',
+        '',
+    ])
+
+
+def rich_messages(results):
+    """Rich Markdown 正文；账号多时自动分条，保证明细完整不截断"""
+    head = rich_head(results)
+    tail = '\n\n</details>'
+    items = [rich_item(r) for r in results]
+
+    groups, cur, size = [], [], 0
+    for it in items:
+        if cur and (size + len(it) > RICH_LIMIT or len(cur) >= RICH_ITEMS):
+            groups.append(cur)
+            cur, size = [], 0
+        cur.append(it)
+        size += len(it) + 1
+    groups.append(cur)
+
+    return [head + '\n' + '\n'.join(g) + tail for g in groups]
+
+
+# ── 回退路径：sendMessage + HTML 子集 ──
 def tg_header(counts, total):
     now = datetime.now(TZ).strftime('%Y-%m-%d %H:%M')
     return (
@@ -221,7 +279,7 @@ def tg_item(r):
 
 
 def tg_messages(results):
-    """拼 Telegram HTML 消息；账号多时自动分条，保证明细完整不截断"""
+    """拼 HTML 消息；账号多时自动分条，保证明细完整不截断"""
     counts = summarize(results)
     head = tg_header(counts, len(results))
     foot = '\n<i>#%s</i>' % SITE_NAME.lower()
@@ -241,11 +299,32 @@ def tg_messages(results):
 
 
 def push_telegram(results):
-    """发送到 Telegram；HTML 解析失败时自动降级为纯文本重发一次"""
+    """优先 Rich Message（Bot API 10.3+），不可用时回退 HTML"""
     if not TG_ON:
         print('未配置 Telegram 通知，跳过')
         return
+    if _push_rich(results):
+        return
+    print('[Telegram] 富文本不可用，回退 sendMessage HTML')
+    _push_html(results)
 
+
+def _push_rich(results):
+    api = 'https://api.telegram.org/bot%s/sendRichMessage' % TG_TOKEN
+    payload = {'chat_id': TG_CHAT_ID, 'disable_notification': TG_SILENT}
+    if TG_THREAD_ID.isdigit():
+        payload['message_thread_id'] = int(TG_THREAD_ID)
+
+    for idx, md in enumerate(rich_messages(results)):
+        body = dict(payload, rich_message={'markdown': md, 'skip_entity_detection': True})
+        ok, _desc = _tg_post(api, body, label='Rich Message')
+        if not ok:
+            return idx > 0     # 首条就失败才回退，避免同一份结果发两遍
+        time.sleep(0.6)        # 多条之间轻微间隔，避开限速
+    return True
+
+
+def _push_html(results):
     api = 'https://api.telegram.org/bot%s/sendMessage' % TG_TOKEN
     payload = {
         'chat_id': TG_CHAT_ID,
@@ -257,28 +336,29 @@ def push_telegram(results):
         payload['message_thread_id'] = int(TG_THREAD_ID)
 
     for text in tg_messages(results):
-        body = dict(payload, text=text)
-        ok = _tg_post(api, body, label='HTML')
+        ok, _desc = _tg_post(api, dict(payload, text=text), label='HTML')
         if not ok:
-            body = dict(payload, text=plain_report(results))
-            body.pop('parse_mode', None)
-            _tg_post(api, body, label='纯文本')
+            plain = dict(payload, text=plain_report(results))
+            plain.pop('parse_mode', None)
+            _tg_post(api, plain, label='纯文本')
             break
-        time.sleep(0.6)          # 多条之间轻微间隔，避开 30 msg/s 限速
+        time.sleep(0.6)
 
 
 def _tg_post(api, body, label='HTML'):
+    """返回 (ok, description)"""
     try:
         resp = requests.post(api, json=body, timeout=20)
         data = resp.json()
     except Exception as exc:                      # noqa: BLE001 网络/解析异常都走这里
         print('[Telegram] %s 发送异常：%s' % (label, exc))
-        return False
+        return False, str(exc)
     if data.get('ok'):
         print('[Telegram] %s 推送成功' % label)
-        return True
-    print('[Telegram] %s 推送失败：%s' % (label, data.get('description', data)))
-    return False
+        return True, ''
+    desc = str(data.get('description', data))
+    print('[Telegram] %s 推送失败：%s' % (label, desc))
+    return False, desc
 
 
 # ══════════════════════════ 旧渠道（纯文本） ══════════════════════════
