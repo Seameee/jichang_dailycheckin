@@ -48,7 +48,7 @@ Telegram 参数获取：
 | 参数 | 内容 | 变量类型 | 必填 |
 | --- | --- | --- | --- |
 | `EMAIL` | 账号邮箱，多个用英文逗号分隔 | Variables | 是 |
-| `PASSWD` | 账号密码，顺序与 `EMAIL` 一一对应 | Variables / Secrets | 是 |
+| `PASSWD` | 账号密码，顺序与 `EMAIL` 一一对应 | Variables | 是 |
 | `TELEGRAM_BOT_TOKEN` | Telegram Bot Token | Secrets | 否 |
 | `TELEGRAM_CHAT_ID` | 推送目标 Chat ID（群为负数） | Secrets | 否 |
 | `TELEGRAM_THREAD_ID` | 群组话题 ID，只在话题里推送时填 | Secrets | 否 |
@@ -60,7 +60,10 @@ Telegram 参数获取：
 # 部署过程
 
 1. 右上角 Fork 此仓库。
-2. 到 `Settings` → `Secrets and variables` → `Actions`，按上表新建参数
-   （密钥类放 **Secrets**，普通配置放 **Variables**）。
+2. 到 `Settings` → `Secrets and variables` → `Actions`，按上表的「变量类型」新建参数：
+   `EMAIL`/`PASSWD`/`TELEGRAM_SILENT`/`TELEGRAM_MASK_EMAIL` 放 **Variables**，
+   Token、Chat ID、`SCKEY`、`TOKEN` 一律放 **Secrets**。
+   （`EMAIL`/`PASSWD` 若想改成 Secrets，还要把 `main.yml` 里的 `vars.EMAIL`、`vars.PASSWD`
+   对应改成 `secrets.EMAIL`、`secrets.PASSWD`。）
 3. 到 `Actions` 里手动运行一次 workflow，之后每天 06:00（UTC+8）自动运行。
 4. 到 Run sign 查看签到日志，签到结果会按上面选中的渠道推送。
