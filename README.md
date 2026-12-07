@@ -40,22 +40,23 @@ Cookie 过期（一般几周到几个月）后签到会失败，通知里会直�
 （`sendRichMessage`），支持标题、列表、可折叠块，比普通 `sendMessage` 的 HTML 子集强得多：
 
 ```
-# 🛰 ikuuu 每日签到
+# ikuuu 每日签到
 
-**✅ 成功 2** ｜ **🟡 重复 1** ｜ **❌ 失败 ==1==** ｜ 📮 **4** 个账号
-🕗 2026-12-07 20:40 · UTC+8
+**成功 2** ｜ **重复 1** ｜ **失败 ==1==** ｜ 账号 **4**
+2026-12-07 20:40 · UTC+8
 
-<details open><summary>📋 签到明细</summary>
+<details open><summary>签到明细</summary>
 
-- ✅ **alice@gmail.com**　签到成功
-- ✅ **bob@outlook.com**　签到成功
-- 🟡 **cathy@qq.com**　您似乎已经签到过了,请勿重复签到
-- ❌ **dave@163.com**　COOKIE 已失效，请重新复制
+- **alice@gmail.com**　成功 · 你获得了 42 MB流量
+- **bob@outlook.com**　成功 · 你获得了 38 MB流量
+- **cathy@qq.com**　重复 · 您似乎已经签到过了...
+- **dave@163.com**　失败 · COOKIE 已失效，请重新复制
 
 </details>
 ```
 
-> 渲染出来是：一级标题 + 一行统计（**有失败时数字高亮**）+ 可折叠的明细卡片。
+> 渲染出来是：一级标题 + 一行统计（**有失败的次数会高亮**）+ 可折叠的明细卡片，
+> 全篇只用文字和排版，不带 emoji。
 > 明细超过 32768 字符或 240 条会自动拆成多条消息，不做截断。
 > 若 Bot API 版本不支持 `sendRichMessage`，会自动回退到 `sendMessage` + HTML
 > （标题 + 引用块时间 + `<blockquote expandable>` 明细），再失败回退纯文本。

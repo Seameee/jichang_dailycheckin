@@ -176,7 +176,6 @@ def classify(msg):
     return 'fail'
 
 
-ICON = {'success': '✅', 'duplicate': '🟡', 'fail': '❌'}
 LABEL = {'success': '成功', 'duplicate': '重复', 'fail': '失败'}
 
 
@@ -193,7 +192,7 @@ def plain_report(results):
     lines = ['%s 签到结果：成功 %d，重复 %d，失败 %d' % (
         SITE_NAME, counts['success'], counts['duplicate'], counts['fail'])]
     for r in results:
-        lines.append('- %s：%s（%s）' % (r['email'], r['status'], r['detail']))
+        lines.append('- %s：%s（%s）' % (r['email'], LABEL[r['status']], r['detail']))
     return '\n'.join(lines)
 
 
@@ -216,28 +215,27 @@ def md_escape(text):
 
 def rich_stat_line(counts):
     fail = '==%d==' % counts['fail'] if counts['fail'] else '0'   # 有失败就高亮
-    return '**✅ 成功 %d** ｜ **🟡 重复 %d** ｜ **❌ 失败 %s**' % (
+    return '**成功 %d** ｜ **重复 %d** ｜ **失败 %s**' % (
         counts['success'], counts['duplicate'], fail)
 
 
 def rich_item(r):
-    return '- %s **%s**　%s' % (
-        ICON[r['status']],
-        md_escape(mask(r['email'])),
-        md_escape(r['detail'] or LABEL[r['status']]),
-    )
+    label = LABEL[r['status']]
+    detail = md_escape(r['detail']) if r['detail'] else ''
+    tail = '' if detail in ('', label) else ' · ' + detail
+    return '- **%s**　%s%s' % (md_escape(mask(r['email'])), label, tail)
 
 
 def rich_head(results):
     counts = summarize(results)
     now = datetime.now(TZ).strftime('%Y-%m-%d %H:%M')
     return '\n'.join([
-        '# 🛰 %s 每日签到' % md_escape(SITE_NAME),
+        '# %s 每日签到' % md_escape(SITE_NAME),
         '',
-        rich_stat_line(counts) + ' ｜ 📮 **%d** 个账号' % len(results),
-        '🕗 %s · UTC+8' % now,
+        rich_stat_line(counts) + ' ｜ 账号 **%d**' % len(results),
+        '%s · UTC+8' % now,
         '',
-        '<details open><summary>📋 签到明细</summary>',
+        '<details open><summary>签到明细</summary>',
         '',
     ])
 
@@ -264,10 +262,10 @@ def rich_messages(results):
 def tg_header(counts, total):
     now = datetime.now(TZ).strftime('%Y-%m-%d %H:%M')
     return (
-        '🛰 <b>{site} 每日签到</b>\n'
-        '<blockquote>🕗 {now} · UTC+8</blockquote>\n'
+        '<b>{site} 每日签到</b>\n'
+        '<blockquote>{now} · UTC+8</blockquote>\n'
         '\n'
-        '✅ 成功 <b>{ok}</b> · 🟡 重复 <b>{dup}</b> · ❌ 失败 <b>{fail}</b> · 📮 账号 <b>{total}</b>\n'
+        '成功 <b>{ok}</b> · 重复 <b>{dup}</b> · 失败 <b>{fail}</b> · 账号 <b>{total}</b>\n'
         '\n'
     ).format(site=html.escape(SITE_NAME), now=now,
              ok=counts['success'], dup=counts['duplicate'],
@@ -276,9 +274,9 @@ def tg_header(counts, total):
 
 def tg_item(r):
     """每个账号一个明细块：状态图标 + 邮箱 + 等宽字体的原始返回文案"""
-    return '{icon} <b>{mail}</b>\n<code>{msg}</code>'.format(
-        icon=ICON[r['status']],
+    return '<b>{mail}</b>　{label}\n<code>{msg}</code>'.format(
         mail=html.escape(mask(r['email'])),
+        label=LABEL[r['status']],
         msg=html.escape(r['detail'] or LABEL[r['status']]),
     )
 
@@ -442,7 +440,7 @@ def main():
     print('\n汇总：成功 %d / 重复 %d / 失败 %d'
           % (counts['success'], counts['duplicate'], counts['fail']))
     for r in results:
-        print('  %s %s：%s' % (ICON[r['status']], r['email'], r['detail']))
+        print('  [%s] %s：%s' % (LABEL[r['status']], r['email'], r['detail']))
 
     push_telegram(results)
     push_legacy(report)
