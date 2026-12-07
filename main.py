@@ -218,9 +218,20 @@ def checkin_one(email, passwd):
         return {'email': email, 'status': 'fail', 'detail': '签到失败：%s' % exc}
 
 
+def channel_state():
+    return '通知渠道：Telegram=%s｜Server酱=%s｜PushPlus=%s' % (
+        '开' if TG_ON else '关',
+        '开' if SCKEY_ON else '关',
+        '开' if TOKEN_ON else '关',
+    )
+
+
 def main():
+    print(channel_state())
     if not emails or not passwords:
-        print('未配置 EMAIL / PASSWD，退出')
+        print('未配置 EMAIL / PASSWD，退出。')
+        print('请到仓库 Settings → Secrets and variables → Actions 添加 EMAIL 与 PASSWD'
+              '（两个都填会按逗号拆分，顺序一一对应）。')
         return
     if len(emails) != len(passwords):
         print('警告：EMAIL(%d) 与 PASSWD(%d) 数量不一致，按较短的一方执行'
