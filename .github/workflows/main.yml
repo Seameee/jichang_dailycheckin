@@ -39,6 +39,8 @@ jobs:
           SCKEY: ${{ secrets.SCKEY || vars.SCKEY }}
           EMAIL: ${{ secrets.EMAIL || vars.EMAIL }}
           PASSWD: ${{ secrets.PASSWD || vars.PASSWD }}
+          COOKIE: ${{ secrets.COOKIE || vars.COOKIE }}
+          SITE_DOMAIN: ${{ vars.SITE_DOMAIN || secrets.SITE_DOMAIN }}
           TOKEN: ${{ secrets.TOKEN || vars.TOKEN }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN || vars.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID || vars.TELEGRAM_CHAT_ID }}

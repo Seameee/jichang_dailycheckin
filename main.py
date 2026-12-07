@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""ikuuu 每日签到（支持 Telegram 富文本 / Server酱 / PushPlus 通知）"""
+"""ikuuu 每日签到（支持 Telegram 富文本 / Server酱 / PushPlus 通知）
+
+登录方式二选一：
+  1) COOKIE：浏览器登录后复制整串 Cookie，最稳（站点登录有人机验证时必须用它）
+  2) EMAIL + PASSWD：站点未开人机验证时可用
+"""
 
 import html
-import json
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -11,9 +15,17 @@ from urllib.parse import quote
 
 import requests
 
-# ── 配置：账号（多个用英文逗号分隔，EMAIL 与 PASSWD 一一对应） ──
+# ── 配置：账号 ──
+# EMAIL / PASSWD：多个用英文逗号分隔，顺序一一对应
+# COOKIE：多个用双分号 ;; 分隔（cookie 自身含逗号，故不用逗号切）
 emails = [x.strip() for x in os.environ.get('EMAIL', '').split(',') if x.strip()]
 passwords = [x.strip() for x in os.environ.get('PASSWD', '').split(',') if x.strip()]
+cookies = [x.strip() for x in (os.environ.get('COOKIE') or '').split(';;') if x.strip()]
+
+# ── 配置：站点域名（会不定时更换，按顺序探测；可用 SITE_DOMAIN 覆盖） ──
+DOMAIN_CANDIDATES = [x.strip() for x in (
+    os.environ.get('SITE_DOMAIN') or 'ikuuu.top,ikuuu.pw,ikuuu.one'
+).split(',') if x.strip()]
 
 # ── 配置：通知渠道（不想用的渠道留空即可；填 1 也算关闭，兼容旧用法） ──
 SCKEY = (os.environ.get('SCKEY') or '').strip()
@@ -29,18 +41,114 @@ SCKEY_ON = bool(SCKEY) and SCKEY != '1'
 TOKEN_ON = bool(TOKEN) and TOKEN != '1'
 TG_ON = bool(TG_TOKEN) and bool(TG_CHAT_ID) and TG_TOKEN != '1'
 
-# 会不定时更新域名，记得 Sync fork
-login_url = 'https://ikuuu.one/auth/login'
-check_url = 'https://ikuuu.one/user/checkin'
-info_url = 'https://ikuuu.one/user/profile'
-
-header = {
-    'origin': 'https://ikuuu.one',
-    'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/109.0.0.0 Safari/537.36',
-}
-
-TZ = timezone(timedelta(hours=8))          # 面板时间统一按 UTC+8 展示
 SITE_NAME = 'ikuuu'
+TZ = timezone(timedelta(hours=8))          # 统一按 UTC+8 展示时间
+
+UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')
+BASE_HEADERS = {'user-agent': UA, 'accept-language': 'zh-CN,zh;q=0.9'}
+
+
+# ══════════════════════════ 站点与登录 ══════════════════════════
+def resolve_base():
+    """探测可用面板域名：域名分发页会带「最新域名」字样，直接跳过"""
+    for raw in DOMAIN_CANDIDATES:
+        url = raw if raw.startswith('http') else 'https://' + raw
+        url = url.rstrip('/')
+        try:
+            resp = requests.get(url + '/auth/login', headers=BASE_HEADERS, timeout=12)
+        except Exception as exc:                   # noqa: BLE001
+            print('[域名] %s 不可达：%s' % (url, exc))
+            continue
+        if resp.status_code == 200 and '最新域名' not in resp.text:
+            print('[域名] 使用 %s' % url)
+            return url
+        print('[域名] %s 是域名分发页或不可用，跳过' % url)
+    return None
+
+
+def normalize_cookie(raw):
+    c = raw.strip()
+    if c.lower().startswith('cookie:'):
+        c = c[7:].strip()
+    return c
+
+
+def checkin_by_cookie(base, cookie, label):
+    """用整串 Cookie 直接签到（绕过登录与人机验证）"""
+    session = requests.session()
+    session.headers.update(BASE_HEADERS)
+    session.headers.update({
+        'cookie': normalize_cookie(cookie),
+        'origin': base,
+        'referer': base + '/user',
+        'x-requested-with': 'XMLHttpRequest',
+    })
+    try:
+        resp = session.post(base + '/user/checkin', timeout=20, allow_redirects=False)
+    except Exception as exc:                       # noqa: BLE001
+        return {'email': label, 'status': 'fail', 'detail': '签到请求异常：%s' % exc}
+
+    if resp.status_code in (301, 302, 303, 307, 308):
+        return {'email': label, 'status': 'fail',
+                'detail': 'COOKIE 已失效，请重新复制（跳到 %s）' % (resp.headers.get('location') or '登录页')}
+    try:
+        data = resp.json()
+    except Exception:                              # noqa: BLE001
+        return {'email': label, 'status': 'fail',
+                'detail': '签到响应异常：HTTP %d' % resp.status_code}
+
+    detail = str(data.get('msg', data))
+    print('[%s] %s' % (label, detail))
+    return {'email': label, 'status': classify(detail), 'detail': detail}
+
+
+def checkin_by_password(base, email, passwd):
+    """账号密码登录（站点开启极验人机验证时会失败，请改用 COOKIE）"""
+    session = requests.session()
+    host = base.split('://', 1)[-1]
+    payload = {
+        'host': host,
+        'phase': 'password',
+        'email': email,
+        'passwd': passwd,
+        'remember_me': 'on',
+        'pageLoadedAt': str(int(time.time() * 1000)),
+    }
+    headers = dict(BASE_HEADERS, origin=base, referer=base + '/auth/login',
+                   **{'content-type': 'application/x-www-form-urlencoded'})
+    try:
+        print('[%s] 进行登录...' % email)
+        resp = session.post(base + '/auth/login', headers=headers, data=payload,
+                            timeout=20, allow_redirects=False)
+        try:
+            data = resp.json()
+        except Exception:                          # noqa: BLE001
+            return {'email': email, 'status': 'fail',
+                    'detail': '登录响应异常：HTTP %d（域名可能已更换）' % resp.status_code}
+
+        result = str(data.get('result') or '')
+        msg = str(data.get('msg') or result or '登录失败')
+        print('[%s] %s' % (email, msg))
+        if result == 'captcha_failed' or data.get('phase') == 'captcha':
+            return {'email': email, 'status': 'fail',
+                    'detail': '登录需要人机验证（极验），请改用 COOKIE 方式（见 README）'}
+        if not (data.get('ret') in (1, '1') or result in ('ok', 'success') or result == ''):
+            return {'email': email, 'status': 'fail', 'detail': msg}
+
+        check = session.post(base + '/user/checkin', headers=headers, data={'host': host},
+                             timeout=20, allow_redirects=False)
+        try:
+            cdata = check.json()
+        except Exception:                          # noqa: BLE001
+            return {'email': email, 'status': 'fail',
+                    'detail': '签到响应异常：HTTP %d' % check.status_code}
+        detail = str(cdata.get('msg', cdata))
+        print('[%s] %s' % (email, detail))
+        return {'email': email, 'status': classify(detail), 'detail': detail}
+    except Exception as exc:                       # noqa: BLE001
+        print('[%s] 登录/签到异常：%s' % (email, exc))
+        return {'email': email, 'status': 'fail', 'detail': '签到失败：%s' % exc}
 
 
 # ══════════════════════════ 结果整理 ══════════════════════════
@@ -198,26 +306,6 @@ def push_legacy(content):
 
 
 # ══════════════════════════ 主流程 ══════════════════════════
-def checkin_one(email, passwd):
-    """登录 + 签到，返回结果字典（任何异常都收敛成 fail，不影响其他账号）"""
-    session = requests.session()
-    try:
-        print('[%s] 进行登录...' % email)
-        resp = json.loads(session.post(url=login_url, headers=header,
-                                       data={'email': email, 'passwd': passwd}).text)
-        print(resp.get('msg', resp))
-        if resp.get('ret') not in (1, '1', None) and '成功' not in str(resp.get('msg', '')):
-            return {'email': email, 'status': 'fail', 'detail': str(resp.get('msg', '登录失败'))}
-
-        result = json.loads(session.post(url=check_url, headers=header).text)
-        detail = str(result.get('msg', result))
-        print(detail)
-        return {'email': email, 'status': classify(detail), 'detail': detail}
-    except Exception as exc:                      # noqa: BLE001
-        print('[%s] 签到异常：%s' % (email, exc))
-        return {'email': email, 'status': 'fail', 'detail': '签到失败：%s' % exc}
-
-
 def channel_state():
     return '通知渠道：Telegram=%s｜Server酱=%s｜PushPlus=%s' % (
         '开' if TG_ON else '关',
@@ -226,24 +314,53 @@ def channel_state():
     )
 
 
+def build_tasks():
+    """账号列表：有 COOKIE 的走 cookie，没有的走账号密码"""
+    labels = list(emails)
+    if not labels and cookies:
+        labels = ['账号%d' % (i + 1) for i in range(len(cookies))]
+    tasks = []
+    for i, label in enumerate(labels):
+        cookie = cookies[i] if i < len(cookies) else ''
+        passwd = passwords[i] if i < len(passwords) else ''
+        tasks.append((label, cookie, passwd))
+    return tasks
+
+
 def main():
     print(channel_state())
-    if not emails or not passwords:
-        print('未配置 EMAIL / PASSWD，退出。')
-        print('请到仓库 Settings → Secrets and variables → Actions 添加 EMAIL 与 PASSWD'
-              '（两个都填会按逗号拆分，顺序一一对应）。')
+    tasks = build_tasks()
+    if not tasks:
+        print('未配置账号，退出。')
+        print('请到仓库 Settings → Secrets and variables → Actions 添加 COOKIE'
+              '（推荐）或 EMAIL + PASSWD。')
         return
-    if len(emails) != len(passwords):
-        print('警告：EMAIL(%d) 与 PASSWD(%d) 数量不一致，按较短的一方执行'
-              % (len(emails), len(passwords)))
 
-    results = [checkin_one(e, p) for e, p in zip(emails, passwords)]
+    base = resolve_base()
+    if not base:
+        results = [{'email': label, 'status': 'fail',
+                    'detail': '域名全部不可用：%s' % ', '.join(DOMAIN_CANDIDATES)}
+                   for label, _, _ in tasks]
+    else:
+        results = []
+        for label, cookie, passwd in tasks:
+            if cookie:
+                results.append(checkin_by_cookie(base, cookie, label))
+            elif passwd:
+                results.append(checkin_by_password(base, label, passwd))
+            else:
+                results.append({'email': label, 'status': 'fail',
+                                'detail': '缺少 COOKIE 或 PASSWD'})
 
+    report = plain_report(results)
     counts = summarize(results)
-    print('\n汇总：成功 %d / 重复 %d / 失败 %d' % (counts['success'], counts['duplicate'], counts['fail']))
+    print('\n汇总：成功 %d / 重复 %d / 失败 %d'
+          % (counts['success'], counts['duplicate'], counts['fail']))
+    for r in results:
+        print('  %s %s：%s' % (ICON[r['status']], r['email'], r['detail']))
 
     push_telegram(results)
-    push_legacy(plain_report(results))
+    push_legacy(report)
 
 
 if __name__ == '__main__':
